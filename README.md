@@ -72,3 +72,9 @@ if licenseKey.F1 {
 
 * [Key verification example](https://github.com/Cryptolens/cryptolens-golang/blob/master/examples/example_activate/main.go)
 * [Offline verification example](https://github.com/Cryptolens/cryptolens-golang/blob/master/examples/example_offline/main.go)
+
+## Devolens License Server ML-DSA pilot
+
+With Go 1.27 or later, use `VerifyLocalMLDSALicense` with the response JSON, pinned public key PEM, product ID and license key. It returns the signed license claims as JSON.
+
+Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.
