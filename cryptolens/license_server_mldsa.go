@@ -12,15 +12,101 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
 	"unicode/utf8"
 )
 
 // LocalMLDSALicenseFormat requests a local ML-DSA-44 response.
 const LocalMLDSALicenseFormat = "MLDsaV1"
 
+// KeyActivateMLDSA activates a hosted license and returns its verified claims.
+func KeyActivateMLDSA(token string, trustedPublisherKeyPEM []byte, args KeyActivateArguments) (json.RawMessage, error) {
+	parameters := url.Values{
+		"MachineCode":          {args.MachineCode},
+		"FieldsToReturn":       {strconv.Itoa(args.FieldsToReturn)},
+		"FloatingTimeInterval": {strconv.Itoa(args.FloatingTimeInterval)},
+		"MaxOverdraft":         {strconv.Itoa(args.MaxOverdraft)},
+	}
+	return requestHostedMLDSA("Activate", token, trustedPublisherKeyPEM, args.ProductId, args.Key, parameters)
+}
+
+// KeyGetKeyMLDSA retrieves and verifies a hosted license without activating a device.
+func KeyGetKeyMLDSA(token string, trustedPublisherKeyPEM []byte, productID int, licenseKey string) (json.RawMessage, error) {
+	return requestHostedMLDSA("GetKey", token, trustedPublisherKeyPEM, productID, licenseKey, url.Values{})
+}
+
+func requestHostedMLDSA(action, token string, trustedPublisherKeyPEM []byte, productID int, licenseKey string, parameters url.Values) (json.RawMessage, error) {
+	parameters.Set("token", token)
+	parameters.Set("ProductId", strconv.Itoa(productID))
+	parameters.Set("Key", licenseKey)
+	parameters.Set("LicenseFormat", LocalMLDSALicenseFormat)
+
+	response, err := http.PostForm("https://api.cryptolens.io/api/key/"+action, parameters)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("hosted license request failed with HTTP %d", response.StatusCode)
+	}
+
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, err
+	}
+	return VerifyLocalMLDSALicense(body, trustedPublisherKeyPEM, productID, licenseKey)
+}
+
+// VerifyMLDSAActivationFile reads a hosted .skm file and verifies it with the pinned publisher key.
+// Apply machine, expiry and other license rules to the returned claims.
+func VerifyMLDSAActivationFile(path string, trustedPublisherKeyPEM []byte, productID int, licenseKey string) (json.RawMessage, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	const maxSize = 8 * 1024 * 1024
+	content, err := io.ReadAll(io.LimitReader(file, maxSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > maxSize {
+		return nil, errors.New("the activation file exceeds 8 MiB")
+	}
+	return VerifyLocalMLDSALicense(content, trustedPublisherKeyPEM, productID, licenseKey)
+}
+
 // VerifyLocalMLDSALicense returns signed claims after verifying the pinned server key and license identity.
 // The application must enforce its own machine, expiry and lease rules.
 func VerifyLocalMLDSALicense(responseJSON, trustedPublicKeyPEM []byte, productID int, licenseKey string) (json.RawMessage, error) {
+	payload, err := verifyMLDSAEnvelope(responseJSON, trustedPublicKeyPEM, LocalMLDSALicenseFormat)
+	if err != nil {
+		return nil, err
+	}
+	var signed struct{ License json.RawMessage }
+	if err := json.Unmarshal(payload, &signed); err != nil {
+		return nil, err
+	}
+	var identity struct {
+		ProductID *int
+		Key       *string
+	}
+	if err := json.Unmarshal(signed.License, &identity); err != nil {
+		return nil, err
+	}
+	if identity.ProductID == nil || *identity.ProductID != productID || identity.Key == nil || *identity.Key != licenseKey {
+		return nil, errors.New("signed license claims do not match the request")
+	}
+	return signed.License, nil
+}
+
+func verifyMLDSAEnvelope(responseJSON, trustedPublicKeyPEM []byte, expectedFormat string) ([]byte, error) {
 	var response struct {
 		Result        *int
 		SignedPayload string
@@ -61,7 +147,6 @@ func VerifyLocalMLDSALicense(responseJSON, trustedPublicKeyPEM []byte, productID
 		Format    string
 		Algorithm string
 		KeyID     string
-		License   json.RawMessage
 	}
 	if !utf8.Valid(payload) {
 		return nil, errors.New("invalid UTF-8 in the signed license")
@@ -69,18 +154,10 @@ func VerifyLocalMLDSALicense(responseJSON, trustedPublicKeyPEM []byte, productID
 	if err := json.Unmarshal(payload, &signed); err != nil {
 		return nil, err
 	}
-	var identity struct {
-		ProductID *int
-		Key       *string
-	}
-	if err := json.Unmarshal(signed.License, &identity); err != nil {
-		return nil, err
-	}
 	digest := sha256.Sum256(block.Bytes)
-	if signed.Format != LocalMLDSALicenseFormat || signed.Algorithm != "ML-DSA-44" ||
-		signed.KeyID != hex.EncodeToString(digest[:]) || identity.ProductID == nil || *identity.ProductID != productID ||
-		identity.Key == nil || *identity.Key != licenseKey {
-		return nil, errors.New("signed license claims do not match the request")
+	if signed.Format != expectedFormat || signed.Algorithm != "ML-DSA-44" ||
+		signed.KeyID != hex.EncodeToString(digest[:]) {
+		return nil, errors.New("signed ML-DSA format or key identifier is invalid")
 	}
-	return signed.License, nil
+	return payload, nil
 }

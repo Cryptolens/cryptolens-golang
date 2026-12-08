@@ -78,3 +78,28 @@ if licenseKey.F1 {
 With Go 1.27 or later, use `VerifyLocalMLDSALicense` with the response JSON, pinned public key PEM, product ID and license key. It returns the signed license claims as JSON.
 
 Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.
+
+## Hosted ML-DSA licenses
+
+Use `KeyActivateMLDSA(token, publisherKeyPEM, args)` with `KeyActivateArguments`, or `KeyGetKeyMLDSA(token, publisherKeyPEM, productID, licenseKey)`. Both return verified JSON claims.
+
+These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and verify the response using your trusted publisher public key before returning claims. Use GetKey to retrieve license state without activating a device. Your application still applies its license policy to the verified claims.
+
+### Verifying ML-DSA activation files
+
+Call `cryptolens.VerifyMLDSAActivationFile` with the downloaded `.skm` path, the trusted publisher public key in SubjectPublicKeyInfo PEM, the expected product ID, and the expected license key. The file loader accepts files up to 8 MiB and returns the verified license claims.
+
+For a response signed by a local License Server, use `cryptolens.VerifyLocalMLDSALicense` with the trusted License Server response public key. If the server forwards a hosted response, verify it with the trusted publisher public key. Apply the application's expiry, machine, and lease rules to the authenticated claims.
+
+## ML-DSA delegated login
+
+With Go 1.27 or newer, use `BeginMLDSADelegatedLogin(parentToken, machineCode, appName, expires)`. Open its URL in the user's browser, then call the returned completion function with a context. An empty token and no error means approval is pending. Call `GetDelegatedLicensesMLDSA(ctx, token, publisherPEM, machineCode)` with the pinned publisher key.
+
+Use a parent token authorized for delegated login. The approval opens in the user's browser, and only the requested GetLicenseKeys scope is included. The verified collection covers the license claims, authorized machines, and signing time. Existing RSA licensing calls keep their current behavior.
+
+
+## ML-KEM offline usage uploads
+
+Use Go 1.24 or newer. Call `CreateOfflineUsageMLKEMUpload(pemBytes, productID, licenseKey, batchID, []OfflineUsageEntry{{DataObjectID: 123, Increment: 2}})`, then `UploadOfflineUsageMLKEM(ctx, token, upload)`.
+
+Copy the offline usage encryption public key from the Devolens Security page. Use a new nonzero UUID for each batch of 1 to 1000 counter updates and keep the prepared upload for retries. Each entry contains a data object ID and a signed increment. Uploads go to the hosted API over HTTPS and require a token with the applicable increment or decrement scope. Check the API result and retain the batch until Devolens confirms success.
