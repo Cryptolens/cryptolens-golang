@@ -91,13 +91,6 @@ Call `cryptolens.VerifyMLDSAActivationFile` with the downloaded `.skm` path, the
 
 For a response signed by a local License Server, use `cryptolens.VerifyLocalMLDSALicense` with the trusted License Server response public key. If the server forwards a hosted response, verify it with the trusted publisher public key. Apply the application's expiry, machine, and lease rules to the authenticated claims.
 
-## ML-DSA delegated login
-
-With Go 1.27 or newer, use `BeginMLDSADelegatedLogin(parentToken, machineCode, appName, expires)`. Open its URL in the user's browser, then call the returned completion function with a context. An empty token and no error means approval is pending. Call `GetDelegatedLicensesMLDSA(ctx, token, publisherPEM, machineCode)` with the pinned publisher key.
-
-Use a parent token authorized for delegated login. The approval opens in the user's browser, and only the requested GetLicenseKeys scope is included. The verified collection covers the license claims, authorized machines, and signing time. Existing RSA licensing calls keep their current behavior.
-
-
 ## ML-KEM offline usage uploads
 
 Use Go 1.24 or newer. Call `CreateOfflineUsageMLKEMUpload(pemBytes, productID, licenseKey, batchID, []OfflineUsageEntry{{DataObjectID: 123, Increment: 2}})`, then `UploadOfflineUsageMLKEM(ctx, token, upload)`.
