@@ -4,6 +4,7 @@
 package cryptolens
 
 import (
+	"context"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -18,11 +19,18 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // LocalMLDSALicenseFormat requests a local ML-DSA-44 response.
 const LocalMLDSALicenseFormat = "MLDsaV1"
+
+const (
+	hostedMLDSATimeout          = 30 * time.Second
+	maxHostedMLDSAResponseBytes = 8 * 1024 * 1024
+)
 
 // KeyActivateMLDSA activates a hosted license and returns its verified claims.
 func KeyActivateMLDSA(token string, trustedPublisherKeyPEM []byte, args KeyActivateArguments) (json.RawMessage, error) {
@@ -46,7 +54,24 @@ func requestHostedMLDSA(action, token string, trustedPublisherKeyPEM []byte, pro
 	parameters.Set("Key", licenseKey)
 	parameters.Set("LicenseFormat", LocalMLDSALicenseFormat)
 
-	response, err := http.PostForm("https://api.cryptolens.io/api/key/"+action, parameters)
+	body, err := postHostedMLDSA("https://api.cryptolens.io/api/key/"+action, parameters, hostedMLDSATimeout)
+	if err != nil {
+		return nil, err
+	}
+	return VerifyLocalMLDSALicense(body, trustedPublisherKeyPEM, productID, licenseKey)
+}
+
+func postHostedMLDSA(endpoint string, parameters url.Values, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(parameters.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -55,11 +80,14 @@ func requestHostedMLDSA(action, token string, trustedPublisherKeyPEM []byte, pro
 		return nil, fmt.Errorf("hosted license request failed with HTTP %d", response.StatusCode)
 	}
 
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxHostedMLDSAResponseBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	return VerifyLocalMLDSALicense(body, trustedPublisherKeyPEM, productID, licenseKey)
+	if len(body) > maxHostedMLDSAResponseBytes {
+		return nil, errors.New("hosted ML-DSA response exceeds 8 MiB")
+	}
+	return body, nil
 }
 
 // VerifyMLDSAActivationFile reads a hosted .skm file and verifies it with the pinned publisher key.

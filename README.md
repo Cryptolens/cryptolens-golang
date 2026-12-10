@@ -81,7 +81,7 @@ Request the pilot format from the on-premises License Server with `LicenseFormat
 
 ## Hosted ML-DSA licenses
 
-Use `KeyActivateMLDSA(token, publisherKeyPEM, args)` with `KeyActivateArguments`, or `KeyGetKeyMLDSA(token, publisherKeyPEM, productID, licenseKey)`. Both return verified JSON claims.
+Use `KeyActivateMLDSA(token, publisherKeyPEM, args)` with `KeyActivateArguments`, or `KeyGetKeyMLDSA(token, publisherKeyPEM, productID, licenseKey)`. Both return verified JSON claims. Hosted requests time out after 30 seconds, including while reading the body, and accept response bodies up to 8 MiB.
 
 These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and verify the response using your trusted publisher public key before returning claims. Use GetKey to retrieve license state without activating a device. Your application still applies its license policy to the verified claims.
 
