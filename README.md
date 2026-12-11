@@ -72,3 +72,42 @@ if licenseKey.F1 {
 
 * [Key verification example](https://github.com/Cryptolens/cryptolens-golang/blob/master/examples/example_activate/main.go)
 * [Offline verification example](https://github.com/Cryptolens/cryptolens-golang/blob/master/examples/example_offline/main.go)
+
+## Devolens License Server ML-DSA pilot
+
+With Go 1.27 or later, use `VerifyLocalMLDSALicense` with the response JSON, pinned public key PEM, product ID and license key. It returns the signed license claims as JSON.
+
+Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.
+
+## Hosted ML-DSA licenses
+
+Use `KeyActivateMLDSA(token, publisherKeyPEM, args)` with `KeyActivateArguments`, or `KeyGetKeyMLDSA(token, publisherKeyPEM, productID, licenseKey)`. Both return verified JSON claims. Hosted requests time out after 30 seconds, including while reading the body, and accept response bodies up to 8 MiB.
+
+These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and verify the response using your trusted publisher public key before returning claims. Use GetKey to retrieve license state without activating a device. Your application still applies its license policy to the verified claims.
+
+## Choose the signature algorithm in configuration
+
+The configured Activate and GetKey methods return verified claims. RSA is the default and uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
+
+The example reads the public key from an environment string. Set the token, license key, machine code and product ID for your application. For on-premises licensing, set `ServerURL` to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
+
+```go
+client := cryptolens.KeyClient{
+    PublicKey: os.Getenv("DEVOLENS_PUBLIC_KEY"), SignatureAlgorithm: "ml-dsa-44",
+}
+token := os.Getenv("DEVOLENS_TOKEN")
+key := os.Getenv("DEVOLENS_LICENSE_KEY")
+claims, err := client.Activate(token, cryptolens.KeyActivateArguments{
+    ProductId: 1234, Key: key, MachineCode: machineCode,
+})
+if err != nil {
+    return err
+}
+current, err := client.GetKey(token, 1234, key)
+```
+
+### Verifying ML-DSA activation files
+
+Call `cryptolens.VerifyMLDSAActivationFile` with the downloaded `.skm` path, the trusted publisher public key in SubjectPublicKeyInfo PEM, the expected product ID, and the expected license key. The file loader accepts files up to 8 MiB and returns the verified license claims.
+
+For a response signed by a local License Server, use `cryptolens.VerifyLocalMLDSALicense` with the trusted License Server response public key. If the server forwards a hosted response, verify it with the trusted publisher public key. Apply the application's expiry, machine, and lease rules to the authenticated claims.
