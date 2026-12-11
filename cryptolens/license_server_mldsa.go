@@ -155,11 +155,21 @@ func verifyMLDSAEnvelope(responseJSON, trustedPublicKeyPEM []byte, expectedForma
 	if err != nil {
 		return nil, err
 	}
-	block, _ := pem.Decode(trustedPublicKeyPEM)
-	if block == nil || block.Type != "PUBLIC KEY" {
-		return nil, errors.New("a trusted ML-DSA-44 public key is required")
+	keyText := strings.TrimSpace(string(trustedPublicKeyPEM))
+	var der []byte
+	if strings.Contains(keyText, "-----BEGIN ") {
+		block, _ := pem.Decode(trustedPublicKeyPEM)
+		if block == nil || block.Type != "PUBLIC KEY" {
+			return nil, errors.New("a trusted ML-DSA-44 public key is required")
+		}
+		der = block.Bytes
+	} else {
+		der, err = base64.StdEncoding.Strict().DecodeString(keyText)
+		if err != nil {
+			return nil, err
+		}
 	}
-	key, err := x509.ParsePKIXPublicKey(block.Bytes)
+	key, err := x509.ParsePKIXPublicKey(der)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +192,7 @@ func verifyMLDSAEnvelope(responseJSON, trustedPublicKeyPEM []byte, expectedForma
 	if err := json.Unmarshal(payload, &signed); err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(block.Bytes)
+	digest := sha256.Sum256(der)
 	if signed.Format != expectedFormat || signed.Algorithm != "ML-DSA-44" ||
 		signed.KeyID != hex.EncodeToString(digest[:]) {
 		return nil, errors.New("signed ML-DSA format or key identifier is invalid")
