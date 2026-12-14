@@ -12,7 +12,7 @@ import (
 )
 
 // KeyClient selects a trusted public key and signature algorithm for Activate and GetKey.
-// The zero value of SignatureAlgorithm selects RSA and the default endpoint is the hosted API.
+// When SignatureAlgorithm is empty, the trusted public key selects the algorithm.
 type KeyClient struct {
 	PublicKey          string
 	SignatureAlgorithm string
@@ -46,8 +46,20 @@ func (client KeyClient) request(action, token string, productID int, licenseKey 
 	parameters.Set("token", token)
 	parameters.Set("ProductId", strconv.Itoa(productID))
 	parameters.Set("Key", licenseKey)
-	switch client.SignatureAlgorithm {
-	case "", "rsa":
+	algorithm := client.SignatureAlgorithm
+	if algorithm == "" {
+		if strings.HasPrefix(strings.TrimSpace(client.PublicKey), "<") {
+			algorithm = "rsa"
+		} else {
+			if _, _, err := parseMLDSA44PublicKey([]byte(client.PublicKey)); err != nil {
+				return nil, err
+			}
+			algorithm = "ml-dsa-44"
+		}
+	}
+
+	switch algorithm {
+	case "rsa":
 		parameters.Set("Sign", "true")
 		parameters.Set("SignMethod", "1")
 		parameters.Set("ModelVersion", "3")
@@ -61,7 +73,7 @@ func (client KeyClient) request(action, token string, productID int, licenseKey 
 	if err != nil {
 		return nil, err
 	}
-	if client.SignatureAlgorithm == "ml-dsa-44" {
+	if algorithm == "ml-dsa-44" {
 		return VerifyLocalMLDSALicense(body, []byte(client.PublicKey), productID, licenseKey)
 	}
 

@@ -134,6 +134,33 @@ func VerifyLocalMLDSALicense(responseJSON, trustedPublicKeyPEM []byte, productID
 	return signed.License, nil
 }
 
+func parseMLDSA44PublicKey(trustedPublicKeyPEM []byte) (*mldsa.PublicKey, []byte, error) {
+	keyText := strings.TrimSpace(string(trustedPublicKeyPEM))
+	var der []byte
+	var err error
+	if strings.Contains(keyText, "-----BEGIN ") {
+		block, _ := pem.Decode(trustedPublicKeyPEM)
+		if block == nil || block.Type != "PUBLIC KEY" {
+			return nil, nil, errors.New("a trusted ML-DSA-44 public key is required")
+		}
+		der = block.Bytes
+	} else {
+		der, err = base64.StdEncoding.Strict().DecodeString(keyText)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	key, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return nil, nil, err
+	}
+	publicKey, ok := key.(*mldsa.PublicKey)
+	if !ok || publicKey.Parameters() != mldsa.MLDSA44() {
+		return nil, nil, errors.New("a trusted ML-DSA-44 public key is required")
+	}
+	return publicKey, der, nil
+}
+
 func verifyMLDSAEnvelope(responseJSON, trustedPublicKeyPEM []byte, expectedFormat string) ([]byte, error) {
 	var response struct {
 		Result        *int
@@ -155,27 +182,12 @@ func verifyMLDSAEnvelope(responseJSON, trustedPublicKeyPEM []byte, expectedForma
 	if err != nil {
 		return nil, err
 	}
-	keyText := strings.TrimSpace(string(trustedPublicKeyPEM))
-	var der []byte
-	if strings.Contains(keyText, "-----BEGIN ") {
-		block, _ := pem.Decode(trustedPublicKeyPEM)
-		if block == nil || block.Type != "PUBLIC KEY" {
-			return nil, errors.New("a trusted ML-DSA-44 public key is required")
-		}
-		der = block.Bytes
-	} else {
-		der, err = base64.StdEncoding.Strict().DecodeString(keyText)
-		if err != nil {
-			return nil, err
-		}
-	}
-	key, err := x509.ParsePKIXPublicKey(der)
+	publicKey, der, err := parseMLDSA44PublicKey(trustedPublicKeyPEM)
 	if err != nil {
 		return nil, err
 	}
-	publicKey, ok := key.(*mldsa.PublicKey)
-	if !ok || publicKey.Parameters() != mldsa.MLDSA44() || len(signature) != mldsa.MLDSA44SignatureSize {
-		return nil, errors.New("a trusted ML-DSA-44 public key is required")
+	if len(signature) != mldsa.MLDSA44SignatureSize {
+		return nil, errors.New("invalid ML-DSA-44 signature size")
 	}
 	if err := mldsa.Verify(publicKey, payload, signature, nil); err != nil {
 		return nil, err

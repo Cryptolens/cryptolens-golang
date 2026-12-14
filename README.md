@@ -87,23 +87,39 @@ These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and ve
 
 ## Choose the signature algorithm in configuration
 
-The configured Activate and GetKey methods return verified claims. RSA is the default and uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
+The configured Activate and GetKey methods return verified claims. When `SignatureAlgorithm` is empty, the client infers the algorithm from the public key. RSA uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
 
 The example reads the public key from an environment string. Set the token, license key, machine code and product ID for your application. For on-premises licensing, set `ServerURL` to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
 
+`KeyClient` selects the online algorithm from the trusted key. Use RSA XML for RSA or a PEM or one-line key for ML-DSA-44. The file loader in this example expects an ML-DSA file and verifies the expected product ID and license key. Use the existing RSA offline verification path for RSA files. The Go snippet goes inside a function that returns an error.
+
+Call the operation you need. Activate can assign a device, GetKey reads the license, and loading a file works offline.
+
 ```go
-client := cryptolens.KeyClient{
-    PublicKey: os.Getenv("DEVOLENS_PUBLIC_KEY"), SignatureAlgorithm: "ml-dsa-44",
-}
+publicKey := os.Getenv("DEVOLENS_PUBLIC_KEY")
 token := os.Getenv("DEVOLENS_TOKEN")
 key := os.Getenv("DEVOLENS_LICENSE_KEY")
-claims, err := client.Activate(token, cryptolens.KeyActivateArguments{
-    ProductId: 1234, Key: key, MachineCode: machineCode,
+const productID = 1234
+
+client := cryptolens.KeyClient{PublicKey: publicKey}
+activated, err := client.Activate(token, cryptolens.KeyActivateArguments{
+    ProductId: productID, Key: key, MachineCode: machineCode,
 })
 if err != nil {
     return err
 }
-current, err := client.GetKey(token, 1234, key)
+current, err := client.GetKey(token, productID, key)
+if err != nil {
+    return err
+}
+loaded, err := cryptolens.VerifyMLDSAActivationFile(
+    "license.skm", []byte(publicKey), productID, key,
+)
+if err != nil {
+    return err
+}
+// Use activated, current, and loaded in your application.
+_, _, _ = activated, current, loaded
 ```
 
 ### Verifying ML-DSA activation files
