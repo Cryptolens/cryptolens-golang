@@ -89,16 +89,16 @@ These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and ve
 
 The configured Activate and GetKey methods return verified claims. When `SignatureAlgorithm` is empty, the client infers the algorithm from the public key. RSA uses `RSAKeyValue` XML. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
 
-The example reads the public key from an environment string. Set the token, license key, machine code and product ID for your application. For on-premises licensing, set `ServerURL` to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
+Replace the example strings with your trusted public key, access token, and license key. Set the machine code and product ID for your application. For on-premises licensing, set `ServerURL` to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
 
 `KeyClient` selects the online algorithm from the trusted key. Use RSA XML for RSA or a PEM or one-line key for ML-DSA-44. The file loader in this example expects an ML-DSA file and verifies the expected product ID and license key. Use the existing RSA offline verification path for RSA files. The Go snippet goes inside a function that returns an error.
 
 Call the operation you need. Activate can assign a device, GetKey reads the license, and loading a file works offline.
 
 ```go
-publicKey := os.Getenv("DEVOLENS_PUBLIC_KEY")
-token := os.Getenv("DEVOLENS_TOKEN")
-key := os.Getenv("DEVOLENS_LICENSE_KEY")
+publicKey := "YOUR_ONE_LINE_ML_DSA_44_PUBLIC_KEY"
+token := "YOUR_ACTIVATE_AND_GET_KEY_ACCESS_TOKEN"
+key := "YOUR_LICENSE_KEY"
 const productID = 1234
 
 client := cryptolens.KeyClient{PublicKey: publicKey}
