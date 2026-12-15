@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -73,6 +74,27 @@ func TestConfiguredKeyWithMLDSA(t *testing.T) {
 	claims, err := VerifyMLDSAActivationFile(path, []byte(publicKey), 7, "BOM-FIXTURE")
 	if err != nil || !bytes.Equal(claims, []byte(signingFixtureClaims)) {
 		t.Fatalf("offline ML-DSA verification failed: %s (%v)", claims, err)
+	}
+}
+
+func TestInvalidSigningKeysDoNotSendActivation(t *testing.T) {
+	var requests atomic.Int32
+	countRequest := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	server := httptest.NewServer(countRequest)
+	defer server.Close()
+
+	args := KeyActivateArguments{ProductId: 7, Key: "BOM-FIXTURE", MachineCode: "device"}
+	for _, algorithm := range []string{"", "rsa", "ml-dsa-44"} {
+		client := KeyClient{PublicKey: "invalid-key", SignatureAlgorithm: algorithm, ServerURL: server.URL}
+		if _, err := client.Activate("fixture", args); err == nil {
+			t.Fatalf("Activate accepted an invalid key for algorithm %q", algorithm)
+		}
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("invalid signing keys sent %d requests", requests.Load())
 	}
 }
 

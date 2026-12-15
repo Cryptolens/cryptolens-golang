@@ -55,19 +55,22 @@ func (client KeyClient) request(action, token string, productID int, licenseKey 
 		if strings.HasPrefix(keyText, "<") {
 			algorithm = "rsa"
 		} else {
-			if _, _, err := parseMLDSA44PublicKey([]byte(client.PublicKey)); err != nil {
-				return nil, err
-			}
 			algorithm = "ml-dsa-44"
 		}
 	}
 
 	switch algorithm {
 	case "rsa":
+		if _, err := parseRSAPublicKey(client.PublicKey); err != nil {
+			return nil, err
+		}
 		parameters.Set("Sign", "true")
 		parameters.Set("SignMethod", "1")
 		parameters.Set("ModelVersion", "3")
 	case "ml-dsa-44":
+		if _, _, err := parseMLDSA44PublicKey([]byte(client.PublicKey)); err != nil {
+			return nil, err
+		}
 		parameters.Set("LicenseFormat", LocalMLDSALicenseFormat)
 	default:
 		return nil, errors.New("unknown license signature algorithm")

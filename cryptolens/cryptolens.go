@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -73,7 +74,7 @@ type activateResponse struct {
 	Message    string `json:"message"`
 }
 
-func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
+func parseRSAPublicKey(publicKey string) (*rsa.PublicKey, error) {
 	type RSAKeyValue struct {
 		Modulus  string
 		Exponent string
@@ -81,29 +82,35 @@ func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
 	var k RSAKeyValue
 	err := xml.Unmarshal([]byte(publicKey), &k)
 	if err != nil {
-		return false
+		return nil, err
 	}
 
 	modulusBytes, err := base64.StdEncoding.DecodeString(k.Modulus)
 	if err != nil {
-		return false
+		return nil, err
 	}
 
 	exponentBytes, err := base64.StdEncoding.DecodeString(k.Exponent)
 	if err != nil {
-		return false
+		return nil, err
 	}
 
-	modulus := big.NewInt(0).SetBytes(modulusBytes)
-	exponent := big.NewInt(0).SetBytes(exponentBytes)
+	modulus := new(big.Int).SetBytes(modulusBytes)
+	exponent := new(big.Int).SetBytes(exponentBytes)
 
-	if !exponent.IsInt64() {
+	if modulus.Sign() <= 0 || !exponent.IsInt64() || exponent.Int64() < 2 || exponent.Int64() > 1<<31-1 {
+		return nil, errors.New("invalid RSA public key")
+	}
+	return &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, nil
+}
+
+func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
+	key, err := parseRSAPublicKey(publicKey)
+	if err != nil {
 		return false
 	}
-	key := rsa.PublicKey{N: modulus, E: int(exponent.Int64())}
-
 	hashed := sha256.Sum256(licenseKey.licenseKeyBytes)
-	err = rsa.VerifyPKCS1v15(&key, crypto.SHA256, hashed[:], licenseKey.signatureBytes)
+	err = rsa.VerifyPKCS1v15(key, crypto.SHA256, hashed[:], licenseKey.signatureBytes)
 
 	return err == nil
 }

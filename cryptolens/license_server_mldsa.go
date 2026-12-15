@@ -49,6 +49,9 @@ func KeyGetKeyMLDSA(token string, trustedPublisherKeyPEM []byte, productID int, 
 }
 
 func requestHostedMLDSA(action, token string, trustedPublisherKeyPEM []byte, productID int, licenseKey string, parameters url.Values) (json.RawMessage, error) {
+	if _, _, err := parseMLDSA44PublicKey(trustedPublisherKeyPEM); err != nil {
+		return nil, err
+	}
 	parameters.Set("token", token)
 	parameters.Set("ProductId", strconv.Itoa(productID))
 	parameters.Set("Key", licenseKey)
