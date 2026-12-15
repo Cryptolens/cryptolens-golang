@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // KeyClient selects a trusted public key and signature algorithm for Activate and GetKey.
@@ -48,7 +49,10 @@ func (client KeyClient) request(action, token string, productID int, licenseKey 
 	parameters.Set("Key", licenseKey)
 	algorithm := client.SignatureAlgorithm
 	if algorithm == "" {
-		if strings.HasPrefix(strings.TrimSpace(client.PublicKey), "<") {
+		keyText := strings.TrimLeftFunc(client.PublicKey, func(r rune) bool {
+			return r == '\uFEFF' || unicode.IsSpace(r)
+		})
+		if strings.HasPrefix(keyText, "<") {
 			algorithm = "rsa"
 		} else {
 			if _, _, err := parseMLDSA44PublicKey([]byte(client.PublicKey)); err != nil {
