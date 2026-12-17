@@ -13,6 +13,52 @@ import (
 	"unicode"
 )
 
+// ActivateModel contains the product, license key and optional machine settings.
+type ActivateModel = KeyActivateArguments
+
+// Activate activates a license and verifies the response using the supplied
+// RSA or ML-DSA-44 public key. Use LicenseKey.ToBytes to save it for offline use.
+func Activate(token string, args ActivateModel, publicKey string) (LicenseKey, error) {
+	client := KeyClient{PublicKey: publicKey}
+	return verifiedLicense(client.ActivateSigned(token, args))
+}
+
+// GetKey retrieves and verifies a license without activating a machine.
+func GetKey(token string, productID int, licenseKey, publicKey string) (LicenseKey, error) {
+	client := KeyClient{PublicKey: publicKey}
+	return verifiedLicense(client.GetKeySigned(token, productID, licenseKey))
+}
+
+// LoadFromBytes verifies a saved response against the expected product and key.
+// It makes no network request. The application decides when to refresh the file.
+func LoadFromBytes(data []byte, productID int, licenseKey, publicKey string) (LicenseKey, error) {
+	client := KeyClient{PublicKey: publicKey}
+	claims, err := client.VerifySavedLicense(data, productID, licenseKey)
+	if err != nil {
+		return LicenseKey{}, err
+	}
+	return verifiedLicense(SignedLicense{Claims: claims, response: bytes.Clone(data)}, nil)
+}
+
+func verifiedLicense(signed SignedLicense, err error) (LicenseKey, error) {
+	if err != nil {
+		return LicenseKey{}, err
+	}
+
+	var license LicenseKey
+	if err := json.Unmarshal(signed.Claims, &license); err != nil {
+		return LicenseKey{}, err
+	}
+	license.signedResponse = SignedLicense{response: signed.response}
+	return license, nil
+}
+
+func (signed SignedLicense) hasValidSignature(publicKey string, productID int, key string) bool {
+	client := KeyClient{PublicKey: publicKey}
+	_, err := client.VerifySavedLicense(signed.response, productID, key)
+	return err == nil
+}
+
 // KeyClient selects a trusted public key and signature algorithm for Activate and GetKey.
 // When SignatureAlgorithm is empty, the trusted public key selects the algorithm.
 type KeyClient struct {

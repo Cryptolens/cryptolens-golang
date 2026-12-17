@@ -22,32 +22,22 @@ In this [example](examples/example_activate/main.go), Feature 1 unlocks the Pro 
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 
-	"github.com/Cryptolens/cryptolens-golang/cryptolens"
+	key "github.com/Cryptolens/cryptolens-golang/cryptolens"
 )
 
 func main() {
-	client := cryptolens.KeyClient{PublicKey: "YOUR_PUBLIC_KEY"}
 	token := "YOUR_ACCESS_TOKEN"
-	args := cryptolens.KeyActivateArguments{
+	publicKey := "YOUR_PUBLIC_KEY"
+
+	license, err := key.Activate(token, key.ActivateModel{
 		ProductId:   3646,
 		Key:         "YOUR_LICENSE_KEY",
 		MachineCode: "YOUR_MACHINE_CODE",
-	}
-
-	claims, err := client.Activate(token, args)
+	}, publicKey)
 	if err != nil {
-		log.Fatal(err)
-	}
-	showFeatures(claims)
-}
-
-func showFeatures(claims json.RawMessage) {
-	var license struct{ F1 bool }
-	if err := json.Unmarshal(claims, &license); err != nil {
 		log.Fatal(err)
 	}
 
@@ -59,21 +49,17 @@ func showFeatures(claims json.RawMessage) {
 }
 ```
 
-`Activate` rejects blocked keys. The SDK verifies the signature, product ID and license key. Add expiry, machine or floating license checks as needed.
+`key.Activate` verifies the signature, product ID and license key. The server rejects blocked keys during activation. Check expiry, machine or floating license restrictions if your application uses them.
 
-To look up a license without activating it, give your token **Get Key** permission and call `client.GetKey(token, args.ProductId, args.Key)`. A lookup can return a blocked license.
+## Look up a license
+
+To retrieve a license without activating a machine, give your access token **Get Key** permission and call `key.GetKey(token, productID, licenseKey, publicKey)`. A lookup can return a blocked license.
 
 ## Offline verification
 
-To save a license for offline use, replace the call to `Activate` and the rest of `main` with the following code. Add `"os"` to your imports.
+To save a license after activation, add `"os"` to your imports and use the following code inside `main`.
 
 ```go
-license, err := client.ActivateSigned(token, args)
-if err != nil {
-	log.Fatal(err)
-}
-
-// Save the signed response so it can be verified on the next launch.
 data, err := license.ToBytes()
 if err != nil {
 	log.Fatal(err)
@@ -81,39 +67,40 @@ if err != nil {
 if err := os.WriteFile("license.skm", data, 0600); err != nil {
 	log.Fatal(err)
 }
-showFeatures(license.Claims)
 ```
 
-On later runs, keep the same `client` and `args` and use the following code instead. Remove the `token` declaration since this step runs offline.
+On the next launch, read the file and verify it with the same product ID, license key and public key. You don't need an access token for this step.
 
 ```go
 data, err := os.ReadFile("license.skm")
 if err != nil {
 	log.Fatal(err)
 }
-claims, err := client.VerifySavedLicense(data, args.ProductId, args.Key)
+license, err := key.LoadFromBytes(data, 3646, "YOUR_LICENSE_KEY", publicKey)
 if err != nil {
 	log.Fatal(err)
 }
-showFeatures(claims)
+if license.F1 {
+	fmt.Println("Welcome to the Pro version!")
+}
 ```
 
-The [offline example](examples/example_offline/main.go) activates once and reads `license.skm` on later runs. A saved file cannot reflect a later block or renewal. Choose how often your application should check online for changes.
+See the [complete offline example](examples/example_offline/main.go). A saved license only reflects changes made before it was signed. Decide how often your application should check online for a renewal or block.
 
 <details>
 <summary>Advanced options</summary>
 
-- License keys match regardless of ASCII letter case. The SDK returns the original signed values.
-- `KeyClient` accepts RSA public keys in XML and ML-DSA-44 public keys in Base64 or PEM. To require a specific algorithm, set `SignatureAlgorithm` to `"rsa"` or `"ml-dsa-44"`.
-- Use `GetKeySigned` to save a lookup or `VerifyMLDSAActivationFile` to verify a downloaded ML-DSA activation file.
-- `KeyClient` uses a 30-second request timeout. The client and file loader accept signed responses up to 8 MiB.
-- For lower-level ML-DSA access, use `KeyActivateMLDSA`, `KeyGetKeyMLDSA` and `VerifyLocalMLDSALicense`.
+- License keys match regardless of ASCII letter case. The SDK preserves the original signed values.
+- The SDK accepts RSA public keys in XML and ML-DSA-44 public keys in Base64 or PEM.
+- To work with raw JSON, use `key.KeyClient` with `Activate` or `GetKey`. Set `SignatureAlgorithm` to `"rsa"` or `"ml-dsa-44"` to require a specific algorithm.
+- Requests time out after 30 seconds. Signed responses can be up to 8 MiB.
+- The lower-level ML-DSA functions include `KeyActivateMLDSA`, `KeyGetKeyMLDSA`, `VerifyLocalMLDSALicense` and `VerifyMLDSAActivationFile`.
 
 </details>
 
 ## License Server
 
-Set `client.ServerURL` to your [License Server](https://github.com/Cryptolens/license-server) address, for example `https://licenses.example.com:8080`. Use the server's response public key for licenses it signs locally and the publisher public key for licenses signed by Devolens.
+For a [License Server](https://github.com/Cryptolens/license-server), use `client := key.KeyClient{ServerURL: "https://licenses.example.com:8080", PublicKey: publicKey}` and call `client.Activate(token, args)` for the verified JSON. Use the server's response public key for licenses it signs locally and the publisher public key for licenses signed by Devolens.
 
 ## Earlier versions of Go
 

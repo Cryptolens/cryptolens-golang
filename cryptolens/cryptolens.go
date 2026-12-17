@@ -46,6 +46,14 @@ type LicenseKey struct {
 
 	licenseKeyBytes []byte
 	signatureBytes  []byte
+	signedResponse  signedResponse
+}
+
+// A verified response keeps its original format. Older Go versions only use
+// the RSA fields above and do not need to import the ML-DSA implementation.
+type signedResponse interface {
+	ToBytes() ([]byte, error)
+	hasValidSignature(publicKey string, productID int, key string) bool
 }
 
 type Customer struct {
@@ -111,6 +119,10 @@ func parseRSAPublicKey(publicKey string) (*rsa.PublicKey, error) {
 }
 
 func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
+	if licenseKey.signedResponse != nil {
+		return licenseKey.signedResponse.hasValidSignature(publicKey, licenseKey.ProductId, licenseKey.Key)
+	}
+
 	key, err := parseRSAPublicKey(publicKey)
 	if err != nil {
 		return false
@@ -122,6 +134,10 @@ func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
 }
 
 func (licenseKey *LicenseKey) ToBytes() ([]byte, error) {
+	if licenseKey.signedResponse != nil {
+		return licenseKey.signedResponse.ToBytes()
+	}
+
 	licenseKeyBase64 := base64.StdEncoding.EncodeToString(licenseKey.licenseKeyBytes)
 	signatureBase64 := base64.StdEncoding.EncodeToString(licenseKey.signatureBytes)
 
@@ -168,6 +184,8 @@ func (licenseKey *LicenseKey) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	// A new JSON value must not inherit a previous response or its signature.
+	*licenseKey = LicenseKey{}
 	licenseKey.ProductId = temp.ProductId
 	licenseKey.Id = temp.Id
 	licenseKey.Key = temp.Key

@@ -23,7 +23,7 @@ import (
 	"testing"
 )
 
-const signingFixtureClaims = `{"ProductId":7,"Key":"BOM-FIXTURE"}`
+const signingFixtureClaims = `{"ProductId":7,"Key":"BOM-FIXTURE","F1":true,"Expires":1893456000}`
 
 func TestConfiguredKeyWithBOMPrefixedRSAXML(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -199,8 +199,97 @@ func checkConfiguredSigningRequests(t *testing.T, publicKey, format, response st
 
 	// Offline verification must still work when the server is unavailable.
 	server.Close()
+	t.Run("typed license", func(t *testing.T) {
+		checkTypedLicense(t, publicKey, format, response)
+	})
 	for _, license := range []SignedLicense{fromActivation, fromLookup} {
 		checkOfflineLicense(t, client, license, response)
+	}
+}
+
+// Intercept the hosted API calls in this non-parallel subtest. No fixture
+// requests, including unexpected ones, should reach the network.
+type fixtureTransport func(*http.Request) (*http.Response, error)
+
+func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func checkTypedLicense(t *testing.T, publicKey, format, response string) {
+	t.Helper()
+	previous := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = previous })
+
+	args := ActivateModel{ProductId: 7, Key: "bom-Fixture", MachineCode: "device"}
+	wantPath := "/api/key/Activate"
+	body := response
+	http.DefaultClient = &http.Client{Transport: fixtureTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		if r.URL.Path != wantPath || r.FormValue("ProductId") != "7" || r.FormValue("Key") != args.Key ||
+			r.FormValue("LicenseFormat") != format || r.FormValue("token") != "fixture" {
+			t.Fatalf("unexpected request to %s", r.URL.Path)
+		}
+		if format == "" && (r.FormValue("Sign") != "true" || r.FormValue("SignMethod") != "1") {
+			t.Fatal("expected a signed RSA response to be requested")
+		}
+		if wantPath == "/api/key/Activate" && r.FormValue("MachineCode") != args.MachineCode {
+			t.Fatal("activation omitted the machine code")
+		}
+		w := httptest.NewRecorder()
+		w.WriteString(body)
+		return w.Result(), nil
+	})}
+
+	activated, err := Activate("fixture", args, publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath = "/api/key/GetKey"
+	retrieved, err := GetKey("fixture", args.ProductId, args.Key, publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath = ""
+	input := []byte(response)
+	loaded, err := LoadFromBytes(input, args.ProductId, args.Key, publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input[0] = '!'
+
+	for _, license := range []LicenseKey{activated, retrieved, loaded} {
+		if !license.F1 || license.Key != "BOM-FIXTURE" || license.ProductId != 7 || license.Expires.Unix() != 1893456000 {
+			t.Fatal("license fields were not decoded from the verified claims")
+		}
+		if !license.HasValidSignature(publicKey) || license.HasValidSignature("invalid") {
+			t.Fatal("unexpected signature check result")
+		}
+		license.F1 = false
+		data, err := license.ToBytes()
+		if err != nil || string(data) != response {
+			t.Fatalf("could not save the original signed license: %v", err)
+		}
+		data[0] = '!'
+		again, err := license.ToBytes()
+		if err != nil || string(again) != response {
+			t.Fatal("changing the saved bytes affected the original response")
+		}
+	}
+
+	if _, err := LoadFromBytes([]byte(response), 8, args.Key, publicKey); err == nil {
+		t.Fatal("accepted a different product")
+	}
+	if _, err := LoadFromBytes([]byte(response), 7, "another-key", publicKey); err == nil {
+		t.Fatal("accepted a different license key")
+	}
+	if _, err := LoadFromBytes([]byte(signingFixtureClaims), 7, args.Key, publicKey); err == nil {
+		t.Fatal("accepted unsigned claims")
+	}
+
+	wantPath = "/api/key/Activate"
+	body = `{"result":1,"message":"The key is blocked and cannot be accessed."}`
+	if _, err := Activate("fixture", args, publicKey); err == nil || err.Error() != "The key is blocked and cannot be accessed." {
+		t.Fatalf("lost activation error: %v", err)
 	}
 }
 
@@ -252,6 +341,9 @@ func checkOfflineLicense(t *testing.T, client KeyClient, license SignedLicense, 
 	}
 	if _, err := client.VerifySavedLicense(tampered, 7, "BOM-FIXTURE"); err == nil {
 		t.Fatal("accepted a changed signature")
+	}
+	if _, err := LoadFromBytes(tampered, 7, "BOM-FIXTURE", client.PublicKey); err == nil {
+		t.Fatal("LoadFromBytes accepted a changed signature")
 	}
 
 	saved[0] = '!'
