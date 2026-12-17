@@ -7,6 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -43,6 +46,14 @@ type LicenseKey struct {
 
 	licenseKeyBytes []byte
 	signatureBytes  []byte
+	signedResponse  signedResponse
+}
+
+// A verified response keeps its original format. Older Go versions only use
+// the RSA fields above and do not need to import the ML-DSA implementation.
+type signedResponse interface {
+	ToBytes() ([]byte, error)
+	hasValidSignature(publicKey string, productID int, key string) bool
 }
 
 type Customer struct {
@@ -73,7 +84,7 @@ type activateResponse struct {
 	Message    string `json:"message"`
 }
 
-func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
+func parseRSAPublicKey(publicKey string) (*rsa.PublicKey, error) {
 	type RSAKeyValue struct {
 		Modulus  string
 		Exponent string
@@ -81,34 +92,52 @@ func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
 	var k RSAKeyValue
 	err := xml.Unmarshal([]byte(publicKey), &k)
 	if err != nil {
-		return false
+		return nil, err
 	}
 
 	modulusBytes, err := base64.StdEncoding.DecodeString(k.Modulus)
 	if err != nil {
-		return false
+		return nil, err
 	}
 
 	exponentBytes, err := base64.StdEncoding.DecodeString(k.Exponent)
 	if err != nil {
-		return false
+		return nil, err
 	}
 
-	modulus := big.NewInt(0).SetBytes(modulusBytes)
-	exponent := big.NewInt(0).SetBytes(exponentBytes)
+	modulus := new(big.Int).SetBytes(modulusBytes)
+	exponent := new(big.Int).SetBytes(exponentBytes)
 
-	if !exponent.IsInt64() {
+	// Reject unusable keys before Activate can register a machine on the server.
+	if modulus.BitLen() < 1024 || modulus.Bit(0) == 0 {
+		return nil, errors.New("RSA modulus must be odd and at least 1024 bits")
+	}
+	if !exponent.IsInt64() || exponent.Int64() < 3 || exponent.Int64() > 1<<31-1 || exponent.Bit(0) == 0 {
+		return nil, errors.New("invalid RSA public exponent")
+	}
+	return &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, nil
+}
+
+func (licenseKey *LicenseKey) HasValidSignature(publicKey string) bool {
+	if licenseKey.signedResponse != nil {
+		return licenseKey.signedResponse.hasValidSignature(publicKey, licenseKey.ProductId, licenseKey.Key)
+	}
+
+	key, err := parseRSAPublicKey(publicKey)
+	if err != nil {
 		return false
 	}
-	key := rsa.PublicKey{N: modulus, E: int(exponent.Int64())}
-
 	hashed := sha256.Sum256(licenseKey.licenseKeyBytes)
-	err = rsa.VerifyPKCS1v15(&key, crypto.SHA256, hashed[:], licenseKey.signatureBytes)
+	err = rsa.VerifyPKCS1v15(key, crypto.SHA256, hashed[:], licenseKey.signatureBytes)
 
 	return err == nil
 }
 
 func (licenseKey *LicenseKey) ToBytes() ([]byte, error) {
+	if licenseKey.signedResponse != nil {
+		return licenseKey.signedResponse.ToBytes()
+	}
+
 	licenseKeyBase64 := base64.StdEncoding.EncodeToString(licenseKey.licenseKeyBytes)
 	signatureBase64 := base64.StdEncoding.EncodeToString(licenseKey.signatureBytes)
 
@@ -155,6 +184,8 @@ func (licenseKey *LicenseKey) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	// A new JSON value must not inherit a previous response or its signature.
+	*licenseKey = LicenseKey{}
 	licenseKey.ProductId = temp.ProductId
 	licenseKey.Id = temp.Id
 	licenseKey.Key = temp.Key
@@ -280,20 +311,55 @@ func makeActivateRequest(token string, args KeyActivateArguments) (activateRespo
 	data.Add("Sign", "true")
 	data.Add("SignMethod", "1")
 
-	response, err := http.PostForm("https://app.cryptolens.io/api/key/Activate", data)
+	response, err := http.PostForm("https://api.cryptolens.io/api/key/Activate", data)
 	if err != nil {
 		return activateResponse{}, err
 	}
 	defer response.Body.Close()
+	return decodeActivateResponse(response)
+}
 
-	dec := json.NewDecoder(response.Body)
-	var r activateResponse
-	err = dec.Decode(&r)
-	if err != nil {
+func decodeActivateResponse(response *http.Response) (activateResponse, error) {
+	if err := checkLicenseHTTPStatus(response); err != nil {
 		return activateResponse{}, err
 	}
 
+	var r activateResponse
+	if err := json.NewDecoder(response.Body).Decode(&r); err != nil {
+		return activateResponse{}, err
+	}
+
+	if err := licenseResultError(r.Result, r.Message); err != nil {
+		return activateResponse{}, err
+	}
 	return r, nil
+}
+
+// Only an explicit API failure makes the message an error. Successful responses
+// still have to pass the usual signature and license checks.
+func licenseResultError(result int, message string) error {
+	if result == 0 {
+		return nil
+	}
+	if strings.TrimSpace(message) == "" {
+		return errors.New("license request failed")
+	}
+	return errors.New(message)
+}
+
+func checkLicenseHTTPStatus(response *http.Response) error {
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		return nil
+	}
+
+	// A gateway may return HTML instead of a JSON error. Keep the HTTP status
+	// and only include a message from a small, structured response.
+	var failure struct{ Message string }
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 64<<10))
+	if err := decoder.Decode(&failure); err == nil && strings.TrimSpace(failure.Message) != "" {
+		return fmt.Errorf("hosted license request failed with HTTP %d: %s", response.StatusCode, failure.Message)
+	}
+	return fmt.Errorf("hosted license request failed with HTTP %d", response.StatusCode)
 }
 
 func parseActivateResponse(response *activateResponse) ([]byte, []byte, error) {

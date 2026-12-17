@@ -1,74 +1,107 @@
-# Cryptolens Licensing for Golang
+# Cryptolens Licensing for Go
 
-This library serves to simplify communication with Cryptolens Web API (https://app.cryptolens.io/docs/api).
+With Go 1.27 or later, the SDK selects RSA or ML-DSA-44 based on your public key. [Earlier versions of Go](#earlier-versions-of-go) support RSA.
 
-> **Note**: an updated version of the library (with support for offline activation) can be found in the [go_mod branch](https://github.com/cryptolens/cryptolens-golang/tree/go_mod).
+Run the following command in your Go module.
 
-In order to get started with the library, start by
-
-```
-go get github.com/Cryptolens/cryptolens-golang/cryptolens
+```sh
+go get github.com/Cryptolens/cryptolens-golang/cryptolens@latest
 ```
 
-Now we can use the library in our code. A working example of the following can be found
-in the `examples/example_activate` directory.
+To try a change before it is merged, replace `@latest` with `@` followed by the commit hash.
 
-We start by importing the library with:
+## Activate a license
 
-```golang
-import "github.com/Cryptolens/cryptolens-golang/cryptolens"
-```
+1. Copy your product ID and a license key from the [product page](https://app.cryptolens.io/Product).
+2. Create an [access token](https://app.cryptolens.io/User/AccessToken) with **Activate** permission. If you limit the fields returned, include the license key.
+3. Copy your **RSA public key** from [QuickStart](https://app.cryptolens.io/docs/api/v3/QuickStart) or the one-line **ML-DSA Publisher Public Key** from [Account Security → License Signing Keys](https://app.cryptolens.io/Security#license-signing-keys).
 
-Now we can activate a license key as follows:
+In this [example](examples/example_activate/main.go), Feature 1 unlocks the Pro version. Replace the sample values with your own. For device-locked licenses, use a stable [machine code](https://help.cryptolens.io/faq#machine-code-generation) for each device.
 
-```golang
-token := "WyI0NjUiLCJBWTBGTlQwZm9WV0FyVnZzMEV1Mm9LOHJmRDZ1SjF0Vk52WTU0VzB2Il0="
-publicKey := "<RSAKeyValue><Modulus>khbyu3/vAEBHi339fTuo2nUaQgSTBj0jvpt5xnLTTF35FLkGI+5Z3wiKfnvQiCLf+5s4r8JB/Uic/i6/iNjPMILlFeE0N6XZ+2pkgwRkfMOcx6eoewypTPUoPpzuAINJxJRpHym3V6ZJZ1UfYvzRcQBD/lBeAYrvhpCwukQMkGushKsOS6U+d+2C9ZNeP+U+uwuv/xu8YBCBAgGb8YdNojcGzM4SbCtwvJ0fuOfmCWZvUoiumfE4x7rAhp1pa9OEbUe0a5HL+1v7+JLBgkNZ7Z2biiHaM6za7GjHCXU8rojatEQER+MpgDuQV3ZPx8RKRdiJgPnz9ApBHFYDHLDzDw==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
+```go
+package main
 
-licenseKey, err := cryptolens.KeyActivate(token, cryptolens.KeyActivateArguments{
-	ProductId:   3646,
-	Key:         "MPDWY-PQAOW-FKSCH-SGAAU",
-	MachineCode: "289jf2afs3",
-})
-if err != nil || !licenseKey.HasValidSignature(publicKey) {
-	fmt.Println("License key activation failed!")
-	return
+import (
+	"fmt"
+	"log"
+
+	key "github.com/Cryptolens/cryptolens-golang/cryptolens"
+)
+
+func main() {
+	token := "YOUR_ACCESS_TOKEN"
+	publicKey := "YOUR_PUBLIC_KEY"
+
+	license, err := key.Activate(token, key.ActivateModel{
+		ProductId:   3646,
+		Key:         "YOUR_LICENSE_KEY",
+		MachineCode: "YOUR_MACHINE_CODE",
+	}, publicKey)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if license.F1 {
+		fmt.Println("Welcome to the Pro version!")
+	} else {
+		fmt.Println("Welcome!")
+	}
 }
 ```
 
-In order to use the code above with your account on cryptolens.io you need to change the
-constants as follows:
+`key.Activate` verifies the signature, product ID and license key. The server rejects blocked keys during activation. Check expiry, machine or floating license restrictions if your application uses them.
 
- 1. The `token` need to be changed to a valid access token for your account. Access tokens can be created at
-    https://app.cryptolens.io/User/AccessToken/. In order to be able to use the `KeyActivate()` function
-    the token needs to have the `Activate` scope.
- 2. The correct value for `publicKey` for your account can be found when logged in on Cryptolens.io from
-    the menu in the top-right corner ("Hello <username>!") and then *Security Settings*. Copy paste the
-    value from the *Public key* field.
- 3. The `ProductId` can be found at the page for the corresponding product at https://app.cryptolens.io/Product.
- 4. The `Key` is the license key string, and would in most cases be entered by the user of the application
-    in some application dependent manner.
- 5. The `MachineCode` is an optional argument allowing you to provide an identifier for which
-    device the application is running on, or something with a similar purpuse. You can read more about the ways it can be computed in [this article](https://help.cryptolens.io/faq/index#machine-code-generation).
+## Look up a license
 
-Finally, additional properties of the license key can be checked if desired:
+To retrieve a license without activating a machine, give your access token **Get Key** permission and call `key.GetKey(token, productID, licenseKey, publicKey)`. A lookup can return a blocked license.
 
-```golang
-fmt.Printf("License key for product with id: %d\n", licenseKey.ProductId)
+## Offline verification
 
-if time.Now().After(licenseKey.Expires) {
-	fmt.Println("License key has expired")
-	return
+To save a license after activation, add `"os"` to your imports and use the following code inside `main`.
+
+```go
+data, err := license.ToBytes()
+if err != nil {
+	log.Fatal(err)
 }
-
-if licenseKey.F1 {
-	fmt.Println("Welcome! Pro version enabled!")
-} else {
-	fmt.Println("Welcome!")
+if err := os.WriteFile("license.skm", data, 0600); err != nil {
+	log.Fatal(err)
 }
 ```
 
-## Examples
+On the next launch, read the file and verify it with the same product ID, license key and public key. You don't need an access token for this step.
 
-* [Key verification example](https://github.com/Cryptolens/cryptolens-golang/blob/master/examples/example_activate/main.go)
-* [Offline verification example](https://github.com/Cryptolens/cryptolens-golang/blob/master/examples/example_offline/main.go)
+```go
+data, err := os.ReadFile("license.skm")
+if err != nil {
+	log.Fatal(err)
+}
+license, err := key.LoadFromBytes(data, 3646, "YOUR_LICENSE_KEY", publicKey)
+if err != nil {
+	log.Fatal(err)
+}
+if license.F1 {
+	fmt.Println("Welcome to the Pro version!")
+}
+```
+
+See the [complete offline example](examples/example_offline/main.go). A saved license only reflects changes made before it was signed. Decide how often your application should check online for a renewal or block.
+
+<details>
+<summary>Advanced options</summary>
+
+- License keys match regardless of ASCII letter case. The SDK preserves the original signed values.
+- The SDK accepts RSA public keys in XML and ML-DSA-44 public keys in Base64 or PEM.
+- To work with raw JSON, use `key.KeyClient` with `Activate` or `GetKey`. Set `SignatureAlgorithm` to `"rsa"` or `"ml-dsa-44"` to require a specific algorithm.
+- Requests time out after 30 seconds. Signed responses can be up to 8 MiB.
+- The lower-level ML-DSA functions include `KeyActivateMLDSA`, `KeyGetKeyMLDSA`, `VerifyLocalMLDSALicense` and `VerifyMLDSAActivationFile`.
+
+</details>
+
+## License Server
+
+For a [License Server](https://github.com/Cryptolens/license-server), use `client := key.KeyClient{ServerURL: "https://licenses.example.com:8080", PublicKey: publicKey}` and call `client.Activate(token, args)` for the verified JSON. Use the server's response public key for licenses it signs locally and the publisher public key for licenses signed by Devolens.
+
+## Earlier versions of Go
+
+For RSA, call `KeyActivate` and check `HasValidSignature` before using the license. For offline use, save it with `ToBytes` and check `HasValidSignature` again after loading it with `KeyFromBytes`.
