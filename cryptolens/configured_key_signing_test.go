@@ -38,7 +38,7 @@ func TestConfiguredKeyWithBOMPrefixedRSAXML(t *testing.T) {
 	encode := base64.StdEncoding.EncodeToString
 	publicKey := "\uFEFF\n<RSAKeyValue><Modulus>" + encode(key.N.Bytes()) +
 		"</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
-	response := fmt.Sprintf(`{"result":0,"licenseKey":%q,"signature":%q}`, encode([]byte(signingFixtureClaims)), encode(signed))
+	response := fmt.Sprintf(`{"result":0,"message":"Activated.","licenseKey":%q,"signature":%q}`, encode([]byte(signingFixtureClaims)), encode(signed))
 
 	checkConfiguredSigningRequests(t, publicKey, "", response)
 	license, err := KeyFromBytes([]byte(response))
@@ -65,7 +65,7 @@ func TestConfiguredKeyWithMLDSA(t *testing.T) {
 	}
 	encode := base64.StdEncoding.EncodeToString
 	publicKey := encode(der)
-	response := fmt.Sprintf(`{"result":0,"signedPayload":%q,"signature":%q}`, encode(payload), encode(signed))
+	response := fmt.Sprintf(`{"result":0,"message":"Activated.","signedPayload":%q,"signature":%q}`, encode(payload), encode(signed))
 
 	checkConfiguredSigningRequests(t, publicKey, LocalMLDSALicenseFormat, response)
 	path := filepath.Join(t.TempDir(), "license.skm")
@@ -111,8 +111,57 @@ func TestInvalidSigningKeysDoNotSendActivation(t *testing.T) {
 	}
 }
 
+func TestLegacyActivationError(t *testing.T) {
+	const blocked = "The key is blocked and cannot be accessed."
+	recorder := httptest.NewRecorder()
+	fmt.Fprintf(recorder, `{"result":1,"message":%q}`, blocked)
+	response := recorder.Result()
+	defer response.Body.Close()
+
+	if _, err := decodeActivateResponse(response); err == nil || err.Error() != blocked {
+		t.Fatalf("legacy activation: got %v, want %q", err, blocked)
+	}
+}
+
+func checkLicenseRequestErrors(t *testing.T, publicKey string) {
+	t.Helper()
+	const blocked = "The key is blocked and cannot be accessed."
+	const limit = "Cannot activate the new device as the limit has been reached."
+
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"blocked", 200, fmt.Sprintf(`{"result":1,"message":%q}`, blocked), blocked},
+		{"activation limit", 200, fmt.Sprintf(`{"Result":1,"Message":%q}`, limit), limit},
+		{"missing message", 200, `{"result":1}`, "license request failed"},
+		{"empty message", 200, `{"result":1,"message":" "}`, "license request failed"},
+		{"access denied", 403, `{"result":1,"message":"Access denied."}`, "hosted license request failed with HTTP 403: Access denied."},
+		{"gateway error", 502, "<html>Bad gateway</html>", "hosted license request failed with HTTP 502"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+
+			client := KeyClient{PublicKey: publicKey, ServerURL: server.URL}
+			args := KeyActivateArguments{ProductId: 7, Key: "BOM-FIXTURE", MachineCode: "device"}
+			claims, err := client.Activate("fixture", args)
+			if err == nil || err.Error() != tc.want || claims != nil {
+				t.Fatalf("Activate: got claims %s, error %v, want %q", claims, err, tc.want)
+			}
+		})
+	}
+}
+
 func checkConfiguredSigningRequests(t *testing.T, publicKey, format, response string) {
 	t.Helper()
+	checkLicenseRequestErrors(t, publicKey)
+
 	handler := http.NewServeMux()
 	for _, path := range []string{"/api/key/Activate", "/api/key/GetKey"} {
 		handler.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {

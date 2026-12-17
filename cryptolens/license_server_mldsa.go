@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -79,8 +78,8 @@ func postHostedMLDSA(endpoint string, parameters url.Values, timeout time.Durati
 		return nil, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, fmt.Errorf("hosted license request failed with HTTP %d", response.StatusCode)
+	if err := checkLicenseHTTPStatus(response); err != nil {
+		return nil, err
 	}
 
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxHostedMLDSAResponseBytes+1))
@@ -89,6 +88,18 @@ func postHostedMLDSA(endpoint string, parameters url.Values, timeout time.Durati
 	}
 	if len(body) > maxHostedMLDSAResponseBytes {
 		return nil, errors.New("hosted ML-DSA response exceeds 8 MiB")
+	}
+
+	// Both RSA and ML-DSA can return an API error instead of a signed license.
+	var outcome struct {
+		Result  int
+		Message string
+	}
+	if err := json.Unmarshal(body, &outcome); err != nil {
+		return nil, err
+	}
+	if err := licenseResultError(outcome.Result, outcome.Message); err != nil {
+		return nil, err
 	}
 	return body, nil
 }

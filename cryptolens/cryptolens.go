@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -296,15 +298,50 @@ func makeActivateRequest(token string, args KeyActivateArguments) (activateRespo
 		return activateResponse{}, err
 	}
 	defer response.Body.Close()
+	return decodeActivateResponse(response)
+}
 
-	dec := json.NewDecoder(response.Body)
-	var r activateResponse
-	err = dec.Decode(&r)
-	if err != nil {
+func decodeActivateResponse(response *http.Response) (activateResponse, error) {
+	if err := checkLicenseHTTPStatus(response); err != nil {
 		return activateResponse{}, err
 	}
 
+	var r activateResponse
+	if err := json.NewDecoder(response.Body).Decode(&r); err != nil {
+		return activateResponse{}, err
+	}
+
+	if err := licenseResultError(r.Result, r.Message); err != nil {
+		return activateResponse{}, err
+	}
 	return r, nil
+}
+
+// Only an explicit API failure makes the message an error. Successful responses
+// still have to pass the usual signature and license checks.
+func licenseResultError(result int, message string) error {
+	if result == 0 {
+		return nil
+	}
+	if strings.TrimSpace(message) == "" {
+		return errors.New("license request failed")
+	}
+	return errors.New(message)
+}
+
+func checkLicenseHTTPStatus(response *http.Response) error {
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		return nil
+	}
+
+	// A gateway may return HTML instead of a JSON error. Keep the HTTP status
+	// and only include a message from a small, structured response.
+	var failure struct{ Message string }
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 64<<10))
+	if err := decoder.Decode(&failure); err == nil && strings.TrimSpace(failure.Message) != "" {
+		return fmt.Errorf("hosted license request failed with HTTP %d: %s", response.StatusCode, failure.Message)
+	}
+	return fmt.Errorf("hosted license request failed with HTTP %d", response.StatusCode)
 }
 
 func parseActivateResponse(response *activateResponse) ([]byte, []byte, error) {
