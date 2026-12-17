@@ -1,34 +1,40 @@
+//go:build go1.27
+// +build go1.27
+
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"log"
+
 	"github.com/Cryptolens/cryptolens-golang/cryptolens"
-	"time"
 )
 
 func main() {
-	token := "WyI0NjUiLCJBWTBGTlQwZm9WV0FyVnZzMEV1Mm9LOHJmRDZ1SjF0Vk52WTU0VzB2Il0="
-	publicKey := "<RSAKeyValue><Modulus>khbyu3/vAEBHi339fTuo2nUaQgSTBj0jvpt5xnLTTF35FLkGI+5Z3wiKfnvQiCLf+5s4r8JB/Uic/i6/iNjPMILlFeE0N6XZ+2pkgwRkfMOcx6eoewypTPUoPpzuAINJxJRpHym3V6ZJZ1UfYvzRcQBD/lBeAYrvhpCwukQMkGushKsOS6U+d+2C9ZNeP+U+uwuv/xu8YBCBAgGb8YdNojcGzM4SbCtwvJ0fuOfmCWZvUoiumfE4x7rAhp1pa9OEbUe0a5HL+1v7+JLBgkNZ7Z2biiHaM6za7GjHCXU8rojatEQER+MpgDuQV3ZPx8RKRdiJgPnz9ApBHFYDHLDzDw==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
-
-	licenseKey, err := cryptolens.KeyActivate(token, cryptolens.KeyActivateArguments{
+	client := cryptolens.KeyClient{PublicKey: "YOUR_PUBLIC_KEY"}
+	token := "YOUR_ACCESS_TOKEN"
+	args := cryptolens.KeyActivateArguments{
 		ProductId:   3646,
-		Key:         "MPDWY-PQAOW-FKSCH-SGAAU",
-		MachineCode: "289jf2afs3",
-	})
-	if err != nil || !licenseKey.HasValidSignature(publicKey) {
-		fmt.Println("License key activation failed!")
-		return
+		Key:         "YOUR_LICENSE_KEY",
+		MachineCode: "YOUR_MACHINE_CODE",
 	}
 
-	fmt.Printf("License key for product with id: %d\n", licenseKey.ProductId)
+	claims, err := client.Activate(token, args)
+	if err != nil {
+		log.Fatal(err)
+	}
+	showFeatures(claims)
+}
 
-	if time.Now().After(licenseKey.Expires) {
-		fmt.Println("License key has expired")
-		return
+func showFeatures(claims json.RawMessage) {
+	var license struct{ F1 bool }
+	if err := json.Unmarshal(claims, &license); err != nil {
+		log.Fatal(err)
 	}
 
-	if licenseKey.F1 {
-		fmt.Println("Welcome! Pro version enabled!")
+	if license.F1 {
+		fmt.Println("Welcome to the Pro version!")
 	} else {
 		fmt.Println("Welcome!")
 	}

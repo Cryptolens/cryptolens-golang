@@ -1,77 +1,69 @@
+//go:build go1.27
+// +build go1.27
+
 package main
 
 import (
-	"errors"
+	"encoding/json"
 	"fmt"
+	"log"
+	"os"
+
 	"github.com/Cryptolens/cryptolens-golang/cryptolens"
-	"io/ioutil"
-	"time"
 )
 
-func ActivateAndSaveLicenseKey() (string, error) {
-	token := "WyI0NjUiLCJBWTBGTlQwZm9WV0FyVnZzMEV1Mm9LOHJmRDZ1SjF0Vk52WTU0VzB2Il0="
-	publicKey := "<RSAKeyValue><Modulus>khbyu3/vAEBHi339fTuo2nUaQgSTBj0jvpt5xnLTTF35FLkGI+5Z3wiKfnvQiCLf+5s4r8JB/Uic/i6/iNjPMILlFeE0N6XZ+2pkgwRkfMOcx6eoewypTPUoPpzuAINJxJRpHym3V6ZJZ1UfYvzRcQBD/lBeAYrvhpCwukQMkGushKsOS6U+d+2C9ZNeP+U+uwuv/xu8YBCBAgGb8YdNojcGzM4SbCtwvJ0fuOfmCWZvUoiumfE4x7rAhp1pa9OEbUe0a5HL+1v7+JLBgkNZ7Z2biiHaM6za7GjHCXU8rojatEQER+MpgDuQV3ZPx8RKRdiJgPnz9ApBHFYDHLDzDw==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
-
-	licenseKey, err := cryptolens.KeyActivate(token, cryptolens.KeyActivateArguments{
+func main() {
+	client := cryptolens.KeyClient{PublicKey: "YOUR_PUBLIC_KEY"}
+	args := cryptolens.KeyActivateArguments{
 		ProductId:   3646,
-		Key:         "MPDWY-PQAOW-FKSCH-SGAAU",
-		MachineCode: "289jf2afs3",
-	})
-	if err != nil || !licenseKey.HasValidSignature(publicKey) {
-		return "", errors.New("Initial license key activation failed")
+		Key:         "YOUR_LICENSE_KEY",
+		MachineCode: "YOUR_MACHINE_CODE",
 	}
 
-	serialized, err := licenseKey.ToBytes()
+	claims, err := loadLicense(client, args)
 	if err != nil {
-		return "", err
+		log.Fatal(err)
 	}
-
-	f, err := ioutil.TempFile("", "cryptolens_example_offline_")
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-
-	_, err = f.Write(serialized)
-	if err != nil {
-		return "", err
-	}
-
-	return f.Name(), nil
+	showFeatures(claims)
 }
 
-func main() {
-	filename, err := ActivateAndSaveLicenseKey()
+func loadLicense(client cryptolens.KeyClient, args cryptolens.KeyActivateArguments) (json.RawMessage, error) {
+	const path = "license.skm"
+
+	// Only activate online if there is no saved license yet.
+	data, err := os.ReadFile(path)
+	if err == nil {
+		return client.VerifySavedLicense(data, args.ProductId, args.Key)
+	}
+	if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	license, err := client.ActivateSigned("YOUR_ACCESS_TOKEN", args)
 	if err != nil {
-		fmt.Println("Failed to activate or save license key")
-		return
+		return nil, err
 	}
 
-	fmt.Printf("License key saved to file %s\n\n", filename)
-
-	savedKeyBytes, err := ioutil.ReadFile(filename)
+	// Save the signed response so it can be verified on the next launch.
+	data, err = license.ToBytes()
 	if err != nil {
-		fmt.Println("Failed to read saved license key")
-		return
+		return nil, err
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return nil, err
+	}
+	return license.Claims, nil
+}
+
+func showFeatures(claims json.RawMessage) {
+	var license struct{ F1 bool }
+	if err := json.Unmarshal(claims, &license); err != nil {
+		log.Fatal(err)
 	}
 
-	licenseKey, err := cryptolens.KeyFromBytes(savedKeyBytes)
-	if err != nil || !licenseKey.HasValidSignature(publicKey) {
-		fmt.Println("Error in saved license key")
-		return
-	}
-
-	fmt.Printf("License key sucessfully loaded from file!\n")
-
-	if time.Now().After(licenseKey.Expires) {
-		fmt.Println("License key has expired")
-		return
-	}
-
-	if licenseKey.F1 {
-		fmt.Println("Welcome! Pro version enabled!")
+	if license.F1 {
+		fmt.Println("Welcome to the Pro version!")
 	} else {
 		fmt.Println("Welcome!")
 	}
-
 }
