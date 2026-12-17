@@ -131,7 +131,7 @@ func VerifyLocalMLDSALicense(responseJSON, trustedPublicKeyPEM []byte, productID
 	if err := json.Unmarshal(signed.License, &identity); err != nil {
 		return nil, err
 	}
-	if identity.ProductID == nil || *identity.ProductID != productID || identity.Key == nil || *identity.Key != licenseKey {
+	if identity.ProductID == nil || *identity.ProductID != productID || identity.Key == nil || !licenseKeysMatch(*identity.Key, licenseKey) {
 		return nil, errors.New("signed license claims do not match the request")
 	}
 	return signed.License, nil

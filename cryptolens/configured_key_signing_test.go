@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -71,7 +72,7 @@ func TestConfiguredKeyWithMLDSA(t *testing.T) {
 	if err := os.WriteFile(path, []byte(response), 0600); err != nil {
 		t.Fatal(err)
 	}
-	claims, err := VerifyMLDSAActivationFile(path, []byte(publicKey), 7, "BOM-FIXTURE")
+	claims, err := VerifyMLDSAActivationFile(path, []byte(publicKey), 7, "bom-Fixture")
 	if err != nil || !bytes.Equal(claims, []byte(signingFixtureClaims)) {
 		t.Fatalf("offline ML-DSA verification failed: %s (%v)", claims, err)
 	}
@@ -91,6 +92,18 @@ func TestInvalidSigningKeysDoNotSendActivation(t *testing.T) {
 		client := KeyClient{PublicKey: "invalid-key", SignatureAlgorithm: algorithm, ServerURL: server.URL}
 		if _, err := client.Activate("fixture", args); err == nil {
 			t.Fatalf("Activate accepted an invalid key for algorithm %q", algorithm)
+		}
+	}
+	// Well-formed XML with a 512-bit modulus used to pass preflight validation.
+	modulus := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 64))
+	tooSmall := "<RSAKeyValue><Modulus>" + modulus + "</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
+	for _, algorithm := range []string{"", "rsa"} {
+		client := KeyClient{PublicKey: tooSmall, SignatureAlgorithm: algorithm, ServerURL: server.URL}
+		if _, err := client.Activate("fixture", args); err == nil {
+			t.Fatal("Activate accepted an undersized RSA key")
+		}
+		if _, err := client.GetKey("fixture", args.ProductId, args.Key); err == nil {
+			t.Fatal("GetKey accepted an undersized RSA key")
 		}
 	}
 	if requests.Load() != 0 {
@@ -116,12 +129,99 @@ func checkConfiguredSigningRequests(t *testing.T, publicKey, format, response st
 	defer server.Close()
 
 	client := KeyClient{PublicKey: publicKey, ServerURL: server.URL}
-	activated, err := client.Activate("fixture", KeyActivateArguments{ProductId: 7, Key: "BOM-FIXTURE", MachineCode: "device"})
+	args := KeyActivateArguments{ProductId: 7, Key: "bom-Fixture", MachineCode: "device"}
+	activated, err := client.Activate("fixture", args)
 	if err != nil || !bytes.Equal(activated, []byte(signingFixtureClaims)) {
 		t.Fatalf("Activate: %s (%v)", activated, err)
 	}
-	retrieved, err := client.GetKey("fixture", 7, "BOM-FIXTURE")
+	retrieved, err := client.GetKey("fixture", args.ProductId, args.Key)
 	if err != nil || !bytes.Equal(retrieved, []byte(signingFixtureClaims)) {
 		t.Fatalf("GetKey: %s (%v)", retrieved, err)
+	}
+
+	fromActivation, err := client.ActivateSigned("fixture", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromLookup, err := client.GetKeySigned("fixture", args.ProductId, args.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Offline verification must still work when the server is unavailable.
+	server.Close()
+	for _, license := range []SignedLicense{fromActivation, fromLookup} {
+		checkOfflineLicense(t, client, license, response)
+	}
+}
+
+func checkOfflineLicense(t *testing.T, client KeyClient, license SignedLicense, response string) {
+	t.Helper()
+	if string(license.Claims) != signingFixtureClaims {
+		t.Fatalf("unexpected claims: %s", license.Claims)
+	}
+	if _, err := client.VerifySavedLicense(license.Claims, 7, "BOM-FIXTURE"); err == nil {
+		t.Fatal("unsigned claims accepted as a saved license")
+	}
+
+	license.Claims[0] = '!'
+	saved, err := license.ToBytes()
+	if err != nil || string(saved) != response {
+		t.Fatalf("the original signed response was not preserved: %v", err)
+	}
+	claims, err := client.VerifySavedLicense(saved, 7, "Bom-FiXtUrE")
+	if err != nil || string(claims) != signingFixtureClaims {
+		t.Fatalf("offline verification: %s (%v)", claims, err)
+	}
+	if _, err := client.VerifySavedLicense(saved, 8, "BOM-FIXTURE"); err == nil {
+		t.Fatal("accepted a license for another product")
+	}
+	if _, err := client.VerifySavedLicense(saved, 7, "BOM-FIXTURX"); err == nil {
+		t.Fatal("accepted a different license key")
+	}
+
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(saved, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	var encoded string
+	if err := json.Unmarshal(envelope["signature"], &encoded); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(sig) == 0 {
+		t.Fatalf("invalid signature in test fixture: %v", err)
+	}
+	sig[0] ^= 1
+	envelope["signature"], err = json.Marshal(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.VerifySavedLicense(tampered, 7, "BOM-FIXTURE"); err == nil {
+		t.Fatal("accepted a changed signature")
+	}
+
+	saved[0] = '!'
+	again, err := license.ToBytes()
+	if err != nil || string(again) != response {
+		t.Fatalf("caller changed the stored response: %v", err)
+	}
+}
+
+func TestLicenseKeyComparisonOnlyIgnoresASCIICase(t *testing.T) {
+	if !licenseKeysMatch("AB-12-cD", "ab-12-Cd") {
+		t.Fatal("case-only difference rejected")
+	}
+	for _, different := range []string{"AB12-CD", " AB-12-CD", "AB-12-CD ", "AB_12-CD"} {
+		if licenseKeysMatch("AB-12-CD", different) {
+			t.Fatalf("unexpected match for %q", different)
+		}
+	}
+	if licenseKeysMatch("K", "\u212a") || licenseKeysMatch("Ä", "ä") {
+		t.Fatal("non-ASCII characters must match exactly")
 	}
 }

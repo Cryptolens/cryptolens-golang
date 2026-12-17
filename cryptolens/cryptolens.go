@@ -98,8 +98,12 @@ func parseRSAPublicKey(publicKey string) (*rsa.PublicKey, error) {
 	modulus := new(big.Int).SetBytes(modulusBytes)
 	exponent := new(big.Int).SetBytes(exponentBytes)
 
-	if modulus.Sign() <= 0 || !exponent.IsInt64() || exponent.Int64() < 2 || exponent.Int64() > 1<<31-1 {
-		return nil, errors.New("invalid RSA public key")
+	// Reject unusable keys before Activate can register a machine on the server.
+	if modulus.BitLen() < 1024 || modulus.Bit(0) == 0 {
+		return nil, errors.New("RSA modulus must be odd and at least 1024 bits")
+	}
+	if !exponent.IsInt64() || exponent.Int64() < 3 || exponent.Int64() > 1<<31-1 || exponent.Bit(0) == 0 {
+		return nil, errors.New("invalid RSA public exponent")
 	}
 	return &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, nil
 }
