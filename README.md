@@ -1,4 +1,10 @@
-# Cryptolens Licensing for Go
+# Devolens Go SDK for Software Licensing
+
+[Devolens](https://devolens.com/) (formerly Cryptolens) helps you manage software licenses for your Go applications.
+
+For example, if you sell a command-line tool in Standard and Pro editions, you can distribute the same binary to all your customers. The [activation example](#activate-a-license) shows how to check Feature 1 on the license before enabling the Pro edition.
+
+If your customers run the tool without an internet connection, you can [save the license after activation and verify it offline](#offline-verification).
 
 With Go 1.27 or later, the SDK selects RSA or ML-DSA-44 based on your public key. [Earlier versions of Go](#earlier-versions-of-go) support RSA.
 
