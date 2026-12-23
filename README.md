@@ -1,14 +1,20 @@
 # Devolens Go SDK for Software Licensing
 
-[Devolens](https://devolens.com/) (formerly Cryptolens) helps you manage software licenses for your Go applications.
+[Devolens](https://devolens.com/) (formerly Cryptolens) helps you license Go applications, services and command-line tools.
 
-For example, if you sell a command-line tool in Standard and Pro editions, you can distribute the same binary to all your customers. The [activation example](#activate-a-license) shows how to check Feature 1 on the license before enabling the Pro edition.
+## Supported licensing models
 
-If your customers run the tool without an internet connection, you can [save the license after activation and verify it offline](#offline-verification).
+- Activate a license for a device or look up a key without registering a device.
+- Use feature flags and expiry dates to control access to paid functionality.
+- Verify a saved license offline or connect to a local License Server.
 
-With Go 1.27 or later, the SDK selects RSA or ML-DSA-44 based on your public key. [Earlier versions of Go](#earlier-versions-of-go) support RSA.
+[Installation](#installation) | [Activate a license](#activate-a-license) | [Offline verification](#offline-verification) | [License Server](#license-server)
 
-Run the following command in your Go module.
+## Installation
+
+> With Go 1.27 or later, the SDK selects RSA or ML-DSA-44 based on your public key. [Earlier versions of Go](#earlier-versions-of-go) support RSA.
+
+Run this command from your Go module.
 
 ```sh
 go get github.com/Cryptolens/cryptolens-golang/cryptolens@latest
@@ -19,10 +25,10 @@ To try a change before it is merged, replace `@latest` with `@` followed by the 
 ## Activate a license
 
 1. Copy your product ID and a license key from the [product page](https://app.cryptolens.io/Product).
-2. Create an [access token](https://app.cryptolens.io/User/AccessToken) with **Activate** permission. If you limit the fields returned, include the license key.
+2. Create an [access token](https://app.cryptolens.io/User/AccessToken) with **Activate** permission. If you use field masking, keep `Key` visible so the SDK can match it to the key you supplied.
 3. Copy your **RSA public key** from [QuickStart](https://app.cryptolens.io/docs/api/v3/QuickStart) or the one-line **ML-DSA Publisher Public Key** from [Account Security → License Signing Keys](https://app.cryptolens.io/Security#license-signing-keys).
 
-In this [example](examples/example_activate/main.go), Feature 1 unlocks the Pro version. Replace the sample values with your own. For device-locked licenses, use a stable [machine code](https://help.cryptolens.io/faq#machine-code-generation) for each device.
+You can ship one binary for Standard and Pro customers. The [activation example](examples/example_activate/main.go) checks `license.F1` to decide which greeting to print. In your application, use the same check before running a Pro command. Replace the sample values and use a stable [machine code](https://help.cryptolens.io/faq#machine-code-generation) for each device.
 
 ```go
 package main
@@ -55,7 +61,7 @@ func main() {
 }
 ```
 
-`key.Activate` verifies the signature, product ID and license key. The server rejects blocked keys during activation. Check expiry, machine or floating license restrictions if your application uses them.
+`key.Activate` verifies the signature, product ID and license key. The server rejects blocked keys. Before running the command, check the expiry date and any device or floating seat restrictions you use.
 
 ## Look up a license
 
@@ -104,6 +110,17 @@ See the [complete offline example](examples/example_offline/main.go). A saved li
 
 </details>
 
+## Common use cases
+
+- **Offline command-line tools.** Store the signed file in the user’s configuration directory so the tool can find it from any working directory.
+- **Account pages.** Use `key.GetKey` to display renewal details without registering your web server as a customer device.
+
+## Usage-based licensing and feature tracking
+
+For a batch processing service, you can [charge one credit per job](https://help.cryptolens.io/licensing-models/usage-based). Store the balance in a license data object and call `Data/DecrementIntValueToKey` from the service with a lower bound of zero. Queue the job only if the debit succeeds.
+
+To [measure feature usage](https://help.cryptolens.io/examples/data-collection), report an event such as `BatchExportCompleted` through `AI/RegisterEvent`. Both operations use the Web API separately from the Go package. Only the counter changes the balance.
+
 ## License Server
 
 For a [License Server](https://github.com/Cryptolens/license-server), use `client := key.KeyClient{ServerURL: "https://licenses.example.com:8080", PublicKey: publicKey}` and call `client.Activate(token, args)` for the verified JSON. Use the server's response public key for licenses it signs locally and the publisher public key for licenses signed by Devolens.
@@ -111,3 +128,7 @@ For a [License Server](https://github.com/Cryptolens/license-server), use `clien
 ## Earlier versions of Go
 
 For RSA, call `KeyActivate` and check `HasValidSignature` before using the license. For offline use, save it with `ToBytes` and check `HasValidSignature` again after loading it with `KeyFromBytes`.
+
+## AI-assisted integration
+
+Use the [Devolens skills](https://help.cryptolens.io/getting-started/build-with-ai) with your coding assistant to check a license before running a Go command or load a saved license with `LoadFromBytes`. The [Devolens MCP server](https://help.cryptolens.io/getting-started/mcp) lets an assistant work with your account using the permissions you grant.
